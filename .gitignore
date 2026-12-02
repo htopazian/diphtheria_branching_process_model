@@ -1,0 +1,16 @@
+# R session files
+.Rhistory
+.RData
+.Ruserdata
+.Rproj.user/
+
+# Temporary files
+.DS_Store
+Thumbs.db
+
+# Misc directories
+Archive
+Documents
+
+# Truelove et al. 2019 data
+01_data/Truelove et al. 2019
