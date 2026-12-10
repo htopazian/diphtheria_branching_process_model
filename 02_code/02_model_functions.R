@@ -26,7 +26,7 @@ library(tidyverse)
 
 simulate_clearance <- function(abx_duration,    # n days receiving antibiotics
                                treatment_delay, # days between infection and antibiotic initiation
-                               clearance_data  # data behind 01_clearance_curves.R
+                               clearance_data   # data behind 01_clearance_curves.R
                                ) {
   
   # Time grid
@@ -102,22 +102,35 @@ simulate_clearance <- function(abx_duration,    # n days receiving antibiotics
 # Model diphtheria vaccination using set parameters
 # Vacciantion does not affecta  person's probabilyt of becoming infected
 
-simulate_vaccination <- function(params) {
+simulate_vaccination <- function(params,
+                                 # condition vaccination status on syptomatic infection
+                                 symptomatic_only = FALSE ) { 
+                                
+  # Population vaccination probabilities
+  probs <- c(
+    params$prop_vax_none,
+    params$prop_vax_partial,
+    params$prop_vax_full,
+    params$prop_vax_boosted)
   
-  vaccination <- sample(
+  # Condition vaccination status on symptomatic infection
+  if (symptomatic_only) {
+    
+    prop_symptomatic <- 1 - c(
+      params$prop_asym_none,
+      params$prop_asym_partial,
+      params$prop_asym_full,
+      params$prop_asym_boosted)
+    
+    probs <- probs * prop_symptomatic
+    probs <- probs / sum(probs)
+  }
+  
+  sample(
     x = c("none", "partial", "full", "boosted"),
-    size = 1, # select one category
-    prob = c( # probability of selecting each category
-      params$prop_vax_none,
-      params$prop_vax_partial,
-      params$prop_vax_full,
-      params$prop_vax_boosted
-    )
-  )
-  
-  return(vaccination)
+    size = 1,
+    prob = probs)
 }
-
 
 # Simulate symptomatic status --------------------------------------------------
 
@@ -333,7 +346,9 @@ simulate_outbreak <- function(
 ) {
   
   # Start with one symptomatic index case
-  index_vaccination <- simulate_vaccination(params)
+  # symptomatic_only = TRUE -> vaccination distribution will look like 
+  # the population of symptomatic cases, not the general population
+  index_vaccination <- simulate_vaccination(params, symptomatic_only = TRUE)
   
   # Assign an incubation period to the index case
   index_incubation <- rlnorm(

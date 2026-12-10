@@ -10,8 +10,14 @@ library(tidyverse)
 source("./02_code/00_parameters.R")
 
 # Load simulation outputs
-results <- readRDS("./01_data/simulation_outputs/results.rds")
-all_cases <- readRDS("./01_data/simulation_outputs/all_cases.rds")
+clearance_source <- "erythromycin"
+results <- readRDS(paste0("./01_data/simulation_outputs/", clearance_source, "/results.rds"))
+all_cases <- readRDS(paste0("./01_data/simulation_outputs/", clearance_source, "/all_cases.rds"))
+
+# Define figure output directory
+figure_dir <- file.path("./03_figures/clinical", clearance_source)
+
+dir.create(figure_dir, recursive = TRUE, showWarnings = FALSE)
 
 # AI assistance:
 # OpenAI ChatGPT (GPT-6), accessed November 2026, was used to assist with
@@ -90,8 +96,10 @@ clinical_summary
 clinical_generation <- all_cases |>
   mutate(
     case_type = if_else(generation == 0, "Index", "Downstream"),
+    
     severe_day100 = severe & !is.na(severe_onset) &
       severe_onset <= params$max_days,
+    
     died_day100 = died & !is.na(death_time) &
       death_time <= params$max_days
   ) |>
@@ -101,6 +109,15 @@ clinical_generation <- all_cases |>
     deaths = sum(died_day100),
     .groups = "drop"
   ) |>
+  
+  # Include outbreaks with no downstream infections
+  # Assign 0 downstream cases and deaths for those outbreaks
+  complete(
+    nesting(treatment, simulation),
+    case_type = c("Index", "Downstream"),
+    fill = list(severe_cases = 0, deaths = 0)
+  ) |>
+  
   group_by(treatment, case_type) |>
   summarize(
     mean_severe = mean(severe_cases),
@@ -120,6 +137,15 @@ clinical_generation <- all_cases |>
 
 clinical_generation
 
+# Check that index and downstream outcomes sum to total outcomes
+clinical_generation |>
+  mutate(
+    total_severe = mean_index_severe + mean_downstream_severe,
+    total_deaths = mean_index_deaths + mean_downstream_deaths
+  ) |>
+  select(treatment, total_severe, total_deaths)
+
+# Rearrange data for plotting
 clinical_plotdat <- clinical_generation |>
   pivot_longer(
     cols = -treatment,
@@ -151,7 +177,7 @@ ggplot(clinical_plotdat,
   theme(panel.grid.minor = element_blank(),
         legend.position = "bottom")
 
-ggsave("./03_figures/clinical/direct_downstream_clinical_outcomes.png", width = 6, height = 4)
+ggsave(file.path(figure_dir, "direct_downstream_clinical_outcomes.png"), width = 6, height = 4)
 
 
 # Bootstrap clinical outcome differences --------------------------------------
@@ -174,10 +200,10 @@ bootstrap_clinical <- map_dfr(
     boot_summary <- boot |>
       group_by(treatment) |>
       summarize(
-        mean_severe = mean(severe_cases),
-        mean_secondary_severe = mean(secondary_severe),
-        mean_deaths = mean(deaths),
-        mean_secondary_deaths = mean(secondary_deaths),
+        mean_severe = mean(severe_day100),
+        mean_secondary_severe = mean(secondary_severe_day100),
+        mean_deaths = mean(deaths_day100),
+        mean_secondary_deaths = mean(secondary_deaths_day100),
         .groups = "drop"
       )
     
@@ -242,6 +268,7 @@ clinical_bootstrap_summary <- bootstrap_clinical |>
 
 clinical_bootstrap_summary
 
+
 ## Plot absolute differences in clinical outcomes ----
 
 clinical_bootstrap_plotdat <- clinical_bootstrap_summary |>
@@ -279,7 +306,7 @@ ggplot(clinical_bootstrap_plotdat,
     panel.grid.minor = element_blank()
   )
 
-ggsave("./03_figures/clinical/additional_clinical_outcomes_per_introduction.png", width = 8, height = 4)
+ggsave(file.path(figure_dir, "additional_clinical_outcomes_per_introduction.png"), width = 8, height = 4)
 
 
 # Cumulative clinical outcomes -------------------------------------------------
@@ -290,7 +317,7 @@ ggsave("./03_figures/clinical/additional_clinical_outcomes_per_introduction.png"
 daily_severe <- all_cases |>
   filter(severe, !is.na(severe_onset),
          severe_onset <= params$max_days) |>
-  mutate(day = floor(severe_onset)) |>
+  mutate(day = ceiling(severe_onset)) |>
   count(treatment, simulation, day, name = "severe_cases")
 
 # Deaths
@@ -303,7 +330,7 @@ daily_deaths <- all_cases |>
 # Create a complete daily dataset for every simulated outbreak
 daily_clinical <- results |>
   select(treatment, simulation) |>
-  crossing(day = 0:params$max_days) |>
+  tidyr::crossing(day = 0:params$max_days) |>
   left_join(
     daily_severe,
     by = c("treatment", "simulation", "day")
@@ -387,7 +414,7 @@ ggplot(clinical_cumulative_plotdat,
     legend.position = "bottom"
   )
 
-ggsave("./03_figures/clinical/cumulative_clinical_outcomes.png", width = 6, height = 4)
+ggsave(file.path(figure_dir, "cumulative_clinical_outcomes.png"), width = 6, height = 4)
 
 # Validate day-100 clinical outcomes 
 
@@ -476,7 +503,7 @@ ggplot(clinical_difference_plotdat,
     panel.grid.minor = element_blank()
   )
 
-ggsave("./03_figures/clinical/cumulative_clinical_differences.png", width = 6, height = 4)
+ggsave(file.path(figure_dir, "cumulative_clinical_differences.png"), width = 6, height = 4)
 
 # Summarize day-100 clinical differences 
 
@@ -484,3 +511,4 @@ clinical_difference |>
   filter(day == params$max_days) |>
   select(day, difference_severe, lower_95_severe, upper_95_severe,
          difference_deaths, lower_95_deaths, upper_95_deaths)
+

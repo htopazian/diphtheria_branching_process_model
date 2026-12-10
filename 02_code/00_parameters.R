@@ -21,8 +21,9 @@ library(tidyverse)
 params <- list(
   
   # Clearance
-  # lambda_treated = 1 / 5.2, # 95% CrI: 4.4-6.1
-  # lambda_untreated = 1 / 18.5, # 95% CrI: 17.7-19.4
+  # Bacterial clearance distributions are estimated separately
+  # using Bayesian Weibull models in 01b_refit_clearance_curves.R.
+  # Baseline treatment assumes pooled erythromycin clearance.
   
   # Incubation period
   incubation_meanlog = log(1.4), # 50% by 1.4 days (95% CrI: 1.0-1.9)

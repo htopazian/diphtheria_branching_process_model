@@ -12,8 +12,14 @@ library(igraph)
 source("./02_code/00_parameters.R")
 
 # Load simulation outputs
-results <- readRDS("./01_data/simulation_outputs/results.rds")
-all_cases <- readRDS("./01_data/simulation_outputs/all_cases.rds")
+clearance_source <- "erythromycin"
+results <- readRDS(paste0("./01_data/simulation_outputs/", clearance_source, "/results.rds"))
+all_cases <- readRDS(paste0("./01_data/simulation_outputs/", clearance_source, "/all_cases.rds"))
+
+# Define figure output directory
+figure_dir <- file.path("./03_figures/transmission", clearance_source)
+
+dir.create(figure_dir, recursive = TRUE, showWarnings = FALSE)
 
 # AI assistance:
 # OpenAI ChatGPT (GPT-6), accessed November 2026, was used to assist with
@@ -69,11 +75,11 @@ transmission_comparison
 
 ggplot(data = results,
        aes(x = total_cases, fill = treatment)) +
-  geom_histogram(breaks = c(1, 2, 3, 5, 10, 20, 50, 100, 200, 500, 1000),
+  geom_histogram(breaks = c(1, 2, 3, 5, 10, 20, 50, 100),
                  alpha = 0.7,
                  color = "white") +
   facet_wrap(~ treatment) +
-  scale_x_log10() +
+  scale_x_log10(breaks = c(1, 2, 5, 10, 20, 50, 100)) +
   labs(x = "Total infections per simulated outbreak (log scale)",
        y = "Number of simulations",
        fill = "Antibiotic course") +
@@ -81,7 +87,7 @@ ggplot(data = results,
   theme(legend.position = "none",
         panel.grid.minor = element_blank())
 
-ggsave("./03_figures/transmission/outbreak_size_distribution.png", width = 6, height = 4)
+ggsave(file.path(figure_dir, "outbreak_size_distribution.png"), width = 6, height = 4)
 
 
 # Compare outbreak size distributions -----------------------------------------
@@ -96,21 +102,36 @@ ggplot(data = results,
   theme(legend.position = "none",
         panel.grid.minor = element_blank())
 
-ggsave("./03_figures/transmission/infections_per_outbreak.png", width = 4, height = 4)
+ggsave(file.path(figure_dir, "infections_per_outbreak.png"), width = 4, height = 4)
 
 
 # Probability of exceeding outbreak size --------------------------------------
 
 outbreak_thresholds <- results |>
   group_by(treatment) |>
-  reframe(threshold = 1:200,
-    probability = sapply(
+  reframe(
+    threshold = 1:200,
+    n_sim = n(),
+    n_exceed = sapply(
       1:200,
-      function(x) mean(total_cases > x))) |>
-  # Monte Carlo 95% CIs
-  mutate(se = sqrt(probability * (1 - probability) / n_sim),
-         lower_95 = pmax(0, probability - 1.96 * se),
-         upper_95 = pmin(1, probability + 1.96 * se))
+      function(x) sum(total_cases > x))
+  ) |>
+  mutate(
+    probability = n_exceed / n_sim,
+    
+    # Wilson 95% Monte Carlo confidence intervals
+    # Perform better than normal approximation for rare events
+    z = qnorm(0.975),
+    denominator = 1 + z^2 / n_sim,
+    center = (probability + z^2 / (2 * n_sim)) / denominator,
+    half_width = z * sqrt(
+      probability * (1 - probability) / n_sim +
+        z^2 / (4 * n_sim^2)
+    ) / denominator,
+    
+    lower_95 = pmax(0, center - half_width),
+    upper_95 = pmin(1, center + half_width)
+  )
 
 ggplot(data = outbreak_thresholds,
        aes(x = threshold, y = probability,
@@ -119,6 +140,7 @@ ggplot(data = outbreak_thresholds,
               alpha = 0.15, color = NA) +
   geom_line(linewidth = 1) +
   scale_y_continuous(labels = scales::percent) +
+  coord_cartesian(xlim = c(0, 50)) +
   labs(x = "Outbreak size threshold",
        y = "Probability of exceeding threshold",
        color = "Antibiotic course",
@@ -126,7 +148,7 @@ ggplot(data = outbreak_thresholds,
   theme_bw() +
   theme(panel.grid.minor = element_blank())
 
-ggsave("./03_figures/transmission/prob_exceed_threshold_outbreak_size.png", width = 6, height = 4)
+ggsave(file.path(figure_dir, "prob_exceed_threshold_outbreak_size.png"), width = 6, height = 4)
 
 
 # Bootstrap transmission differences ------------------------------------------
@@ -203,6 +225,37 @@ bootstrap_summary <- bootstrap_results |>
 
 bootstrap_summary
 
+# Wilson-based confidence intervals for probability differences
+probability_ci <- outbreak_thresholds |>
+  filter(threshold %in% c(10, 50)) |>
+  select(treatment, threshold, probability, lower_95, upper_95) |>
+  pivot_wider(
+    names_from = treatment,
+    values_from = c(probability, lower_95, upper_95)
+  ) |>
+  mutate(
+    difference = `probability_7-day` - `probability_14-day`,
+    
+    lower_95 = difference - sqrt(
+      (`probability_7-day` - `lower_95_7-day`)^2 +
+        (`upper_95_14-day` - `probability_14-day`)^2
+    ),
+    
+    upper_95 = difference + sqrt(
+      (`upper_95_7-day` - `probability_7-day`)^2 +
+        (`probability_14-day` - `lower_95_14-day`)^2
+    ),
+    
+    outcome = paste0("difference_prob_over_", threshold)
+  ) |>
+  select(outcome, lower_95, upper_95,
+         mean_difference = difference)
+
+# Replace bootstrap intervals for probability differences
+# Retain boostrap intervals for mean infection counts
+bootstrap_summary <- bootstrap_summary |>
+  filter(!outcome %in% probability_ci$outcome) |>
+  bind_rows(probability_ci)
 
 # Prepare plot data
 bootstrap_plotdat <- bootstrap_summary |>
@@ -258,13 +311,13 @@ p1 + p2 +
   plot_annotation(title = "Transmission outcomes: 7-day versus 14-day antibiotics",
                   subtitle = "Absolute differences with 95% Monte Carlo confidence intervals")
 
-ggsave("./03_figures/transmission/abs_differences_transmission_outcomes.png", width = 9, height = 4)
+ggsave(file.path(figure_dir, "abs_differences_transmission_outcomes.png"), width = 9, height = 4)
 
 
 # Calculate daily incidence ----------------------------------------------------
 
 daily_incidence <- all_cases |>
-  mutate(day = floor(infected_at)) |>
+  mutate(day = ceiling(infected_at)) |>
   count(treatment, simulation, day, name = "new_cases") |>
   complete(
     nesting(treatment, simulation),
@@ -303,7 +356,7 @@ ggplot(cumulative_summary,
   theme_bw() +
   theme(panel.grid.minor = element_blank())
 
-ggsave("./03_figures/transmission/cumulative_infections.png", width = 6, height = 4)
+ggsave(file.path(figure_dir, "cumulative_infections.png"), width = 6, height = 4)
 
 
 # Calculate cumulative differences in infections -------------------------------
@@ -336,7 +389,7 @@ ggplot(cumulative_difference,
   theme_bw() +
   theme(panel.grid.minor = element_blank())
 
-ggsave("./03_figures/transmission/cumulative_difference_in_infections.png", width = 6, height = 4)
+ggsave(file.path(figure_dir, "cumulative_difference_in_infections.png"), width = 6, height = 4)
 
 # Summarize cumulative differences at selected days
 cumulative_difference |>
@@ -350,8 +403,10 @@ cumulative_difference |>
 set.seed(123)
 
 selected <- results |>
-  filter(total_cases >= 20,
-         total_cases <= 50) |>
+  filter(total_cases >= 5,
+         total_cases <= 15) |>
+  # filter(total_cases >= 20,
+  #        total_cases <= 50) |>
   group_by(treatment) |>
   slice_sample(n = 1) |>
   ungroup()
@@ -415,14 +470,17 @@ plot_transmission_tree <- function(tree_data) {
                  color = "grey65", linewidth = 0.5) +
     geom_point(data = tree_data, aes(x = infected_at, y = y,
                                      color = clinical_status, shape = severity),
+               show.legend = TRUE,
                size = 2.5) +
     geom_point(data = tree_data |> filter(generation == 0),
                aes(x = infected_at, y = y), shape = 21, fill = NA,
-               color = "black", stroke = 1, size = 4) +
+               color = "black", stroke = 1, size = 4, show.legend = FALSE) +
     scale_color_manual(values = c("Symptomatic" = "salmon", "Asymptomatic" = "darkcyan"),
-                       breaks = c("Symptomatic", "Asymptomatic")) +
+                       limits = c("Symptomatic", "Asymptomatic"),
+                       breaks = c("Symptomatic", "Asymptomatic"), drop = FALSE) +
     scale_shape_manual(values = c("Non-severe" = 16, "Severe" = 17),
-                       breaks = c("Non-severe", "Severe")) +
+                       limits = c("Non-severe", "Severe"),
+                       breaks = c("Non-severe", "Severe"), drop = FALSE) +
     labs(x = "Days since index infection",
          y = NULL,
          color = "Clinical status",
@@ -458,6 +516,6 @@ transmission_plot <- p1 + p2 +
 transmission_plot
 
 # Save transmission diagrams 
-ggsave("./03_figures/transmission/transmission_trees_comparison.png",
+ggsave(file.path(figure_dir, "transmission_trees_comparison.png"),
   plot = transmission_plot,
   width = 8, height = 4)

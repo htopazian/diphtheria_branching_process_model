@@ -11,7 +11,14 @@ source("./02_code/00_parameters.R")
 source("./02_code/02_model_functions.R")
 
 # Load data
-clearance_data <- readRDS("./01_data/clearance_data.rds")
+
+# Select clearance distributions
+clearance_source <- "erythromycin"
+# Options:
+# "truelove"     = original published clearance curves
+# "erythromycin" = refitted pooled erythromycin clearance curve
+
+clearance_data <- readRDS(paste0("./01_data/clearance_data_", clearance_source, ".rds"))
 
 # AI assistance:
 # OpenAI ChatGPT (GPT-6), accessed November 2026, was used to assist with
@@ -159,11 +166,12 @@ all_cases <- bind_rows(cases_list)
 
 # Save simulation outputs ------------------------------------------------------
 
-dir.create("./01_data/simulation_outputs",
-           showWarnings = FALSE, recursive = TRUE)
+output_dir <- paste0("./01_data/simulation_outputs/", clearance_source)
 
-saveRDS(results, "./01_data/simulation_outputs/results.rds")
-saveRDS(all_cases, "./01_data/simulation_outputs/all_cases.rds")
+dir.create(output_dir, showWarnings = FALSE, recursive = TRUE)
+
+saveRDS(results, file.path(output_dir, "results.rds"))
+saveRDS(all_cases, file.path(output_dir, "all_cases.rds"))
 
 
 # Model assumptions and limitations -------------------------------------------
@@ -191,3 +199,7 @@ saveRDS(all_cases, "./01_data/simulation_outputs/all_cases.rds")
 # - Antibiotic adherence.
 # - Alternative infectiousness profiles.
 # - Additional WHO clinical outcomes.
+# - Time-varying infectiousness proportional to clearance probability.
+# - Reassess transmission calibration under alternative infectiousness profiles.
+# - Sensitivity to case-specific versus pooled erythromycin clearance.
+# - Alternative post-treatment clearance and recurrence assumptions.
